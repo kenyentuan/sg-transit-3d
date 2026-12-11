@@ -13,6 +13,7 @@ import type {
   RailTrackSegment,
   TrackLevel,
 } from "../src/lib/types";
+import { writeJsonIfChanged } from "./lib/write-if-changed";
 
 const SG_RAIL_GEOJSON_URL =
   "https://raw.githubusercontent.com/cheeaun/sgraildata/master/data/v1/sg-rail.geojson";
@@ -528,11 +529,15 @@ async function main() {
   const outDir = path.resolve(process.cwd(), "public/data");
   fs.mkdirSync(outDir, { recursive: true });
   const outPath = path.join(outDir, "rail-network.json");
-  fs.writeFileSync(outPath, JSON.stringify(output));
+  const changed = writeJsonIfChanged(
+    outPath,
+    output as unknown as Record<string, unknown>,
+    ["generatedAt"],
+  );
 
   const sizeKb = Math.round(fs.statSync(outPath).size / 1024);
   console.log(
-    `Wrote ${outPath} (${sizeKb} KB): ${routes.length} routes, ${allSegments.length} segments, ${output.stations.length} stations.`,
+    `${changed ? "Wrote" : "Unchanged"} ${outPath} (${sizeKb} KB): ${routes.length} routes, ${allSegments.length} segments, ${output.stations.length} stations.`,
   );
   for (const r of routes) {
     const lenKm = ((r.cumDist[r.cumDist.length - 1] ?? 0) / 1000).toFixed(1);

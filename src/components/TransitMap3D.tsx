@@ -15,6 +15,7 @@ import {
   type PathStyleExtensionProps,
 } from "@deck.gl/extensions";
 import { BusMotionTracker } from "@/lib/bus-engine";
+import { hydrateBusNetwork } from "@/lib/bus-route-codec";
 import {
   applyMaquetteStyleFilter,
   getMapStyleForMode,
@@ -29,6 +30,9 @@ import type {
   BusCorridorRoute,
   BusCorridorsData,
   BusLoad,
+  BusRouteManifest,
+  BusRouteShard,
+  BusServiceSummary,
   LiveBusSnapshot,
   RailNetworkData,
   RailRoutePath,
@@ -50,10 +54,12 @@ interface TransitMap3DProps {
   is3D: boolean;
   showRail: boolean;
   showBuses: boolean;
+  serviceFilter: string | null;
   selectedVehicleId: string | null;
   followVehicleId: string | null;
   offlineBasemap: boolean;
   onOfflineBasemap: () => void;
+  onServicesLoaded: (services: BusServiceSummary[]) => void;
   onSelectVehicle: (vehicle: ActiveVehicle | null) => void;
   onStopFollow: () => void;
   onTelemetryUpdate: (stats: {
@@ -115,10 +121,12 @@ export function TransitMap3D({
   is3D,
   showRail,
   showBuses,
+  serviceFilter,
   selectedVehicleId,
   followVehicleId,
   offlineBasemap,
   onOfflineBasemap,
+  onServicesLoaded,
   onSelectVehicle,
   onStopFollow,
   onTelemetryUpdate,
@@ -135,12 +143,14 @@ export function TransitMap3D({
   const busSourceRef = useRef<"lta-live" | "demo">("demo");
   const latestTrainsRef = useRef<ActiveTrain[]>([]);
   const latestBusesRef = useRef<ActiveBus[]>([]);
+  const pollNowRef = useRef<(() => Promise<void>) | null>(null);
 
   const propsRef = useRef({
     theme,
     is3D,
     showRail,
     showBuses,
+    serviceFilter,
     selectedVehicleId,
     followVehicleId,
     offlineBasemap,
@@ -152,6 +162,7 @@ export function TransitMap3D({
       is3D,
       showRail,
       showBuses,
+      serviceFilter,
       selectedVehicleId,
       followVehicleId,
       offlineBasemap,
@@ -161,6 +172,7 @@ export function TransitMap3D({
     is3D,
     showRail,
     showBuses,
+    serviceFilter,
     selectedVehicleId,
     followVehicleId,
     offlineBasemap,
@@ -168,6 +180,7 @@ export function TransitMap3D({
 
   const callbacksRef = useRef({
     onOfflineBasemap,
+    onServicesLoaded,
     onSelectVehicle,
     onStopFollow,
     onTelemetryUpdate,
@@ -176,24 +189,31 @@ export function TransitMap3D({
   useEffect(() => {
     callbacksRef.current = {
       onOfflineBasemap,
+      onServicesLoaded,
       onSelectVehicle,
       onStopFollow,
       onTelemetryUpdate,
     };
-  }, [onOfflineBasemap, onSelectVehicle, onStopFollow, onTelemetryUpdate]);
+  }, [
+    onOfflineBasemap,
+    onServicesLoaded,
+    onSelectVehicle,
+    onStopFollow,
+    onTelemetryUpdate,
+  ]);
 
   const unitMesh = useMemo(() => getSharedVehicleMesh(), []);
   const dashExtension = useMemo(() => new PathStyleExtension({ dash: true }), []);
 
-  // Load static geospatial + timetable bundles once on mount
+  // Load static geospatial + timetable + sharded bus route bundles once on mount
   useEffect(() => {
     let active = true;
 
     async function loadStaticData() {
-      const [netRes, schedRes, busRes] = await Promise.all([
+      const [netRes, schedRes, manRes] = await Promise.all([
         fetch("/data/rail-network.json"),
         fetch("/data/rail-schedule.json"),
-        fetch("/data/bus-corridors.json"),
+        fetch("/data/bus-routes/manifest.json"),
       ]);
 
       if (!active) return;
@@ -204,10 +224,27 @@ export function TransitMap3D({
       if (schedRes.ok) {
         railScheduleRef.current = (await schedRes.json()) as RailScheduleData;
       }
-      if (busRes.ok) {
-        const corridors = (await busRes.json()) as BusCorridorsData;
+      if (manRes.ok) {
+        const manifest = (await manRes.json()) as BusRouteManifest;
+        if (!active) return;
+        callbacksRef.current.onServicesLoaded(manifest.serviceIndex);
+
+        const shardResponses = await Promise.all(
+          Array.from({ length: manifest.shardCount }, (_, i) =>
+            fetch(`/data/bus-routes/shard-${i}.json`).then((r) =>
+              r.ok ? (r.json() as Promise<BusRouteShard>) : null,
+            ),
+          ),
+        );
+        if (!active) return;
+
+        const shards = shardResponses.filter(
+          (s): s is BusRouteShard => s !== null,
+        );
+        const corridors = hydrateBusNetwork(manifest, shards);
         busCorridorsRef.current = corridors;
         busTrackerRef.current = new BusMotionTracker(corridors);
+        void pollNowRef.current?.();
       }
       coastlineGeoRef.current = "/data/sg-coastline.geojson";
     }
@@ -334,6 +371,7 @@ export function TransitMap3D({
         theme: curTheme,
         showRail: curShowRail,
         showBuses: curShowBuses,
+        serviceFilter: curServiceFilter,
         selectedVehicleId: curSelectedId,
         followVehicleId: curFollowId,
         offlineBasemap: curOffline,
@@ -354,7 +392,11 @@ export function TransitMap3D({
           : [];
 
       const activeBuses =
-        curShowBuses && busTracker ? busTracker.evaluateActiveBuses(nowMs) : [];
+        curShowBuses && busTracker
+          ? busTracker.evaluateActiveBuses(nowMs, {
+              serviceFilter: curServiceFilter,
+            })
+          : [];
 
       latestTrainsRef.current = activeTrains;
       latestBusesRef.current = activeBuses;
@@ -415,7 +457,37 @@ export function TransitMap3D({
         );
       }
 
-      // 2. Selected vehicle route highlight ribbon
+      // 2. Filtered bus service route highlight ribbon (when searching 605 services)
+      if (curServiceFilter && busCorridors) {
+        const targetSvc = curServiceFilter.trim().toUpperCase();
+        const matchingRoutes = busCorridors.routes.filter(
+          (r) => r.serviceNo.toUpperCase() === targetSvc,
+        );
+        if (matchingRoutes.length > 0) {
+          layers.push(
+            new PathLayer<BusCorridorRoute>({
+              id: "filtered-bus-service-route",
+              data: matchingRoutes,
+              getPath: (d) =>
+                d.coords.map(
+                  (c) => [c[0], c[1], 0.35] as [number, number, number],
+                ),
+              getColor: (d) =>
+                d.direction === 2
+                  ? [16, 185, 129, 200]
+                  : [14, 165, 233, 200],
+              getWidth: 14,
+              widthUnits: "meters",
+              widthMinPixels: 2.5,
+              capRounded: true,
+              jointRounded: true,
+              pickable: false,
+            }),
+          );
+        }
+      }
+
+      // 2b. Selected vehicle route highlight ribbon
       if (selectedVehicle) {
         if (selectedVehicle.mode === "bus" && busCorridors) {
           const route = busCorridors.routes.find(
@@ -687,15 +759,25 @@ export function TransitMap3D({
       if (!propsRef.current.showBuses) return;
       try {
         const b = map.getBounds();
-        const bboxParam = quantizeBbox(
-          b.getWest(),
-          b.getSouth(),
-          b.getEast(),
-          b.getNorth(),
-        );
-        const res = await fetch(
-          `/api/buses/live?bbox=${encodeURIComponent(bboxParam)}`,
-        );
+        const zoomInt = Math.floor(map.getZoom());
+        const curSvc = propsRef.current.serviceFilter?.trim() || null;
+        const params = new URLSearchParams({
+          zoom: String(zoomInt),
+        });
+        if (curSvc) {
+          params.set("services", curSvc);
+        } else {
+          params.set(
+            "bbox",
+            quantizeBbox(
+              b.getWest(),
+              b.getSouth(),
+              b.getEast(),
+              b.getNorth(),
+            ),
+          );
+        }
+        const res = await fetch(`/api/buses/live?${params.toString()}`);
         if (!res.ok) return;
         const snapshot = (await res.json()) as LiveBusSnapshot;
         busSourceRef.current = snapshot.source;
@@ -705,7 +787,9 @@ export function TransitMap3D({
       }
     };
 
-    // Wait briefly for bus-corridors.json to initialize, then trigger initial poll
+    pollNowRef.current = pollBuses;
+
+    // Wait briefly for sharded bus routes to initialize, then trigger initial poll
     const bootTimer = window.setTimeout(() => {
       void pollBuses();
     }, 350);
@@ -730,6 +814,7 @@ export function TransitMap3D({
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
+      pollNowRef.current = null;
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(bootTimer);
       if (pollTimer !== null) window.clearInterval(pollTimer);
@@ -768,6 +853,43 @@ export function TransitMap3D({
       duration: 500,
     });
   }, [is3D]);
+
+  // Poll immediately and fit camera bounds when filtering to a bus service
+  useEffect(() => {
+    void pollNowRef.current?.();
+    const map = mapRef.current;
+    const corridors = busCorridorsRef.current;
+    if (!map || !corridors || !serviceFilter) return;
+
+    const targetSvc = serviceFilter.trim().toUpperCase();
+    const matchingRoutes = corridors.routes.filter(
+      (r) => r.serviceNo.toUpperCase() === targetSvc,
+    );
+    if (matchingRoutes.length === 0) return;
+
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    for (const r of matchingRoutes) {
+      for (const [lng, lat] of r.coords) {
+        if (lng < minLng) minLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lng > maxLng) maxLng = lng;
+        if (lat > maxLat) maxLat = lat;
+      }
+    }
+
+    if (Number.isFinite(minLng) && Number.isFinite(maxLng)) {
+      map.fitBounds(
+        [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+        { padding: 72, maxZoom: 14.8, duration: 700 },
+      );
+    }
+  }, [serviceFilter]);
 
   return (
     <div

@@ -1,0 +1,88 @@
+name: Sync Singapore Transit Datasets
+
+on:
+  schedule:
+    # Twice monthly at 18:00 UTC on the 1st and 15th (~02:00 SGT on the 2nd & 16th)
+    - cron: "0 18 1,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync rail geometries, timetables, and full bus route shards
+        env:
+          LTA_DATAMALL_API_KEY: ${{ secrets.LTA_DATAMALL_API_KEY }}
+        run: |
+          npm run sync:rail
+          npm run sync:gtfs
+          npm run sync:bus-routes
+
+      - name: Check for dataset changes
+        id: changes
+        run: |
+          if [ -z "$(git status --porcelain public/data/ data/)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No transit dataset updates detected."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git status --short public/data/ data/
+          fi
+
+      - name: Run typecheck, lint, unit tests, and build
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Open or update dataset sync Pull Request
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="chore/sync-transit-data"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add public/data/ data/
+
+          SUMMARY=$(node -e 'const m = require("./public/data/bus-routes/manifest.json"); console.log(`${m.serviceCount} bus services, ${m.routeCount} routes, ${m.stopCount} stops, ${m.probeStops.length} probe stops`);')
+          COMMIT_MSG="chore(data): sync Singapore transit datasets (${SUMMARY})"
+          git commit -m "$COMMIT_MSG"
+          git push --force-with-lease origin "$BRANCH"
+
+          PR_BODY=$(cat <<EOF
+          Automated bi-weekly Singapore transit dataset refresh.
+
+          ### Dataset Summary
+          - **Bus Network**: ${SUMMARY}
+          - **Verification**: \`npm run typecheck\`, \`npm run lint\`, \`npm test\`, and \`npm run build\` passed in CI.
+
+          *Triggered by scheduled GitHub Actions workflow (\`sync-transit-data.yml\`).*
+          EOF
+          )
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "chore(data): sync Singapore transit datasets" --body "$PR_BODY"
+          else
+            gh pr create --head "$BRANCH" --base main --title "chore(data): sync Singapore transit datasets" --body "$PR_BODY"
+          fi

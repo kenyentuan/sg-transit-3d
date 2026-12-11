@@ -28,11 +28,18 @@ function parseServices(raw: string | null): Set<string> | undefined {
   return list.length > 0 ? new Set(list) : undefined;
 }
 
+function parseZoom(raw: string | null): number | null {
+  if (!raw) return null;
+  const val = Number.parseFloat(raw.trim());
+  return Number.isFinite(val) ? val : null;
+}
+
 export async function GET(request: NextRequest) {
   // Read request params outside try/catch per Next.js 16 Cache Components rules.
   const searchParams = request.nextUrl.searchParams;
   const bbox = parseBbox(searchParams.get("bbox"));
   const serviceFilter = parseServices(searchParams.get("services"));
+  const zoom = parseZoom(searchParams.get("zoom"));
 
   try {
     const corridors = getBusCorridorsData();
@@ -43,6 +50,7 @@ export async function GET(request: NextRequest) {
       const demo = generateMockBusSnapshot(corridors, {
         bbox,
         serviceFilter,
+        zoom,
       });
       return NextResponse.json(demo, {
         status: 200,
@@ -52,8 +60,18 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Select up to 18 high-coverage probe stops inside the viewport
+    // Prioritize matching service probe stops first when serviceFilter is active,
+    // then narrow by viewport bbox if inside view.
     let candidates = corridors.probeStops;
+    if (serviceFilter && serviceFilter.size > 0) {
+      const matching = candidates.filter((p) =>
+        p.services.some((s) => serviceFilter.has(s.toUpperCase())),
+      );
+      if (matching.length > 0) {
+        candidates = matching;
+      }
+    }
+
     if (bbox) {
       const [west, south, east, north] = bbox;
       const inView = candidates.filter(
@@ -62,15 +80,6 @@ export async function GET(request: NextRequest) {
       );
       if (inView.length > 0) {
         candidates = inView;
-      }
-    }
-
-    if (serviceFilter && serviceFilter.size > 0) {
-      const matching = candidates.filter((p) =>
-        p.services.some((s) => serviceFilter.has(s)),
-      );
-      if (matching.length > 0) {
-        candidates = matching;
       }
     }
 

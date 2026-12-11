@@ -3,10 +3,14 @@ import {
   bearingDegrees,
   computeCumulativeDistances,
   haversineMeters,
+  lerpAngleDeg,
+  normalizeAngleDeltaDeg,
   projectPointOntoPolyline,
+  projectPointOntoPolylineRange,
   quantizeBbox,
   sampleMultiCarPositions,
   samplePointAtDistance,
+  sampleSmoothedHeading,
 } from "../polyline";
 import { headingToDeckOrientation } from "../vehicle-meshes";
 
@@ -67,6 +71,46 @@ describe("polyline math", () => {
     expect(proj.perpendicularErrorMeters).toBeGreaterThan(95);
     expect(proj.perpendicularErrorMeters).toBeLessThan(125);
     expect(proj.distanceMeters).toBeCloseTo(cum[1] * 0.5, -1);
+  });
+
+  it("restricts projection to the target distance range on overlapping loop roads", () => {
+    const coords: [number, number][] = [
+      [103.8, 1.3], // 0m: Outbound East
+      [103.81, 1.3], // ~1112m
+      [103.81, 1.3005], // ~1168m: U-turn loop end
+      [103.8, 1.3005], // ~2280m: Return West parallel lane
+    ];
+    const cum = computeCumulativeDistances(coords);
+    // Point near middle slightly closer to outbound, but restricted to return window [cum[2], cum[3]]
+    const proj = projectPointOntoPolylineRange(
+      103.805,
+      1.3001,
+      coords,
+      cum,
+      cum[2],
+      cum[3],
+    );
+    expect(proj.distanceMeters).toBeGreaterThanOrEqual(cum[2]);
+    expect(proj.distanceMeters).toBeLessThanOrEqual(cum[3]);
+    expect(proj.headingDeg).toBeCloseTo(270, 1);
+  });
+
+  it("interpolates compass bearings along shortest wrap-safe arc and smooths 90-deg turns", () => {
+    expect(normalizeAngleDeltaDeg(355, 5)).toBeCloseTo(10, 4);
+    expect(normalizeAngleDeltaDeg(5, 355)).toBeCloseTo(-10, 4);
+    expect(lerpAngleDeg(355, 5, 0.5)).toBeCloseTo(0, 4);
+    expect(lerpAngleDeg(10, 350, 0.5)).toBeCloseTo(0, 4);
+
+    const cornerCoords: [number, number][] = [
+      [103.8, 1.3],
+      [103.802, 1.3], // ~222m East (90 deg)
+      [103.802, 1.302], // ~222m North (0 deg)
+    ];
+    const cum = computeCumulativeDistances(cornerCoords);
+    // At exact corner vertex cum[1], lookAhead samples chord at ~45 degrees NE
+    const smoothAtCorner = sampleSmoothedHeading(cornerCoords, cum, cum[1], 12);
+    expect(smoothAtCorner).toBeGreaterThan(35);
+    expect(smoothAtCorner).toBeLessThan(55);
   });
 
   it("places multi-car trains cleanly around track bends", () => {

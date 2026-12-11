@@ -24,8 +24,8 @@ Minimalist 3D live Singapore transit maquette displaying MRT & LRT tracks (eleva
 - **Framework**: Next.js 16 (App Router) + TypeScript + Tailwind CSS v4
 - **3D WebGL Map**: MapLibre GL JS v6 + deck.gl 9.4 (`SimpleMeshLayer`, `PathLayer`, `ScatterplotLayer`, `GeoJsonLayer`)
 - **Rail Engine**: Synchronized to Singapore Time (`UTC+8`) from `GTFSScheduleTrain` / compiled SGT timetable (`public/data/rail-schedule.json`) along real OSM track geometries (`public/data/rail-network.json`)
-- **Bus Engine**: Server-only LTA DataMall `v3/BusArrival` proxy (`/api/buses/live`) with bounded viewport probe polling (`<= 18` stops), road-snapped route projection, and 60fps ETA-paced interpolation (`demo` corridor simulation fallback when `LTA_DATAMALL_API_KEY` is unset)
-- **Interactive Controls**: Light & Dark maquette modes, `MRT/LRT` and `Buses` toggles, `2D`/`3D` pitch toggle, click-to-inspect telemetry, and **Follow Camera** ("Ride Along")
+- **Bus Engine**: Server-only LTA DataMall `v3/BusArrival` proxy (`/api/buses/live`) covering **all ~605 Singapore bus services (~802 directional routes, 5,210 stops)** stored in compact delta-encoded shards (`public/data/bus-routes/`), with loop `VisitNumber` disambiguation, stop-bay deceleration/dwell curves, turn heading smoothing, viewport-adaptive `Demo Bus` fallback, and collapsible HUD service filter
+- **Interactive Controls**: Light & Dark maquette modes, `MRT/LRT` and `Buses` toggles, **605-service search & highlight pill**, `2D`/`3D` pitch toggle, click-to-inspect telemetry, and **Follow Camera** ("Ride Along")
 
 ## Local Development
 
@@ -34,7 +34,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. Without `.env.local`, the app runs in `Demo Bus` mode with full SGT-timed MRT/LRT train motion and simulated road-snapped buses.
+Open `http://localhost:3000`. Without `.env.local`, the app runs in `Demo Bus` mode with full SGT-timed MRT/LRT train motion and simulated road-snapped buses across Singapore.
 
 To stream live LTA DataMall bus GPS coordinates:
 
@@ -48,14 +48,15 @@ To stream live LTA DataMall bus GPS coordinates:
    ```bash
    npm run sync:rail
    npm run sync:gtfs
-   npm run sync:bus-corridors
+   npm run sync:bus-routes
    ```
 
 ## Vercel Deployment (Hobby / Free Tier)
 
 - Serverless Functions are pinned to Singapore (`sin1` in `vercel.json`) to minimize latency to `datamall2.mytransport.sg`.
-- Static JSON datasets are imported at build time via `src/lib/corridors-store.ts` (`import "server-only"`) rather than runtime `fs` reads on `public/`.
-- Viewport `bbox` queries are quantized to a `0.02°` grid so `/api/buses/live` edge caching (`s-maxage=15`) applies cleanly across slight pans.
+- Static JSON datasets (`rail-network.json` + chunked `bus-routes/manifest.json` & `shard-0..7.json`) are imported at build time via `src/lib/corridors-store.ts` (`import "server-only"`) rather than runtime `fs` reads on `public/`.
+- Viewport `bbox` queries are quantized to a `0.02°` grid (alongside quantized `zoom`) so `/api/buses/live` edge caching (`s-maxage=15`) applies cleanly across slight pans.
+- Bi-weekly GitHub Actions (`.github/workflows/sync-transit-data.yml`) keeps rail and bus route datasets up to date automatically via Pull Request when upstream routes change.
 - Add `LTA_DATAMALL_API_KEY` in **Vercel Project Settings → Environment Variables** (never prefix with `NEXT_PUBLIC_`) to switch from `Demo Bus` to `LTA Live`.
 
 ## Verification
@@ -69,8 +70,8 @@ npm run build
 
 ## Roadmap
 
-- **Phase 1 (Current)**: Minimalist 3D Light/Dark maquette, all MRT/LRT lines, 32 trunk bus corridors, click-to-inspect telemetry, Follow Camera, and Vercel deployment.
-- **Phase 2**: Full ~600-service Singapore bus route polylines + bi-weekly GitHub Actions timetable/route refresh.
+- **Phase 1**: Minimalist 3D Light/Dark maquette, all MRT/LRT lines, 32 trunk bus corridors, click-to-inspect telemetry, Follow Camera, and Vercel deployment.
+- **Phase 2 (Current)**: Full ~605-service Singapore bus route polylines (`public/data/bus-routes/`), loop `VisitNumber` disambiguation, stop-bay deceleration/dwell curves, turn heading smoothing, collapsible HUD bus service filter, and bi-weekly GitHub Actions PR dataset refresh.
 - **Phase 3**: Minimum Set-Cover probe collector (~250–400 stops) + Upstash Redis snapshot cache for full-island live bus fleet + live `GTFSRealtimeTrainTripUpdates` disruption overlays.
 - **Phase 4**: Direct binary `Float32Array` GPU streaming and zoom-adaptive LOD.
 

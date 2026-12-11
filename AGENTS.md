@@ -21,7 +21,8 @@
 
 ## 4. Next.js 16, Vercel & MapLibre Rules
 - Never export deprecated route segment configs (`dynamic`, `revalidate`) in Route Handlers. Read `request.nextUrl.searchParams` **before** any `try/catch`.
-- Never use runtime `fs.readFileSync` / `fs.existsSync` on `public/` inside Route Handlers — Vercel serverless functions do not bundle `public/` onto disk. Statically import JSON in `src/lib/corridors-store.ts` (`import "server-only";`).
+- Never use runtime `fs.readFileSync` / `fs.existsSync` on `public/` inside Route Handlers — Vercel serverless functions do not bundle `public/` onto disk. Statically import chunked `public/data/bus-routes/` (`manifest.json` + `shard-0..7.json`) and `public/data/rail-network.json` in `src/lib/corridors-store.ts` (`import "server-only";`).
+- Keep `scripts/sync-*.ts` idempotent via `scripts/lib/write-if-changed.ts` (ignore volatile `generatedAt` timestamps when comparing output) so bi-weekly CI runs never open empty PRs.
 - Keep `scripts/copy-maplibre-worker.mjs` wired to `postinstall`, `predev`, and `prebuild`, and set `setWorkerUrl("/maplibre-gl-worker.mjs")` before creating `MapLibreMap`.
 - Keep `vercel.json` pinned to `"regions": ["sin1"]` (Singapore) for minimal latency to `datamall2.mytransport.sg`.
 

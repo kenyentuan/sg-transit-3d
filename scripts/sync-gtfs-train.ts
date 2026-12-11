@@ -8,6 +8,7 @@ import type {
   RailTripSchedule,
   ServiceDayType,
 } from "../src/lib/types";
+import { writeJsonIfChanged } from "./lib/write-if-changed";
 
 const LTA_GTFS_TRAIN_URL =
   "https://datamall2.mytransport.sg/ltaodataservice/GTFSScheduleTrain";
@@ -345,11 +346,15 @@ async function main() {
   }
 
   const outPath = path.resolve(process.cwd(), "public/data/rail-schedule.json");
-  fs.writeFileSync(outPath, JSON.stringify(scheduleData));
+  const changed = writeJsonIfChanged(
+    outPath,
+    scheduleData as unknown as Record<string, unknown>,
+    ["generatedAt"],
+  );
 
   const sizeKb = Math.round(fs.statSync(outPath).size / 1024);
   console.log(
-    `Wrote ${outPath} (${sizeKb} KB, source=${scheduleData.source}): weekday=${scheduleData.schedules.weekday.length}, sat=${scheduleData.schedules.saturday.length}, sun=${scheduleData.schedules.sunday.length} trips.`,
+    `${changed ? "Wrote" : "Unchanged"} ${outPath} (${sizeKb} KB, source=${scheduleData.source}): weekday=${scheduleData.schedules.weekday.length}, sat=${scheduleData.schedules.saturday.length}, sun=${scheduleData.schedules.sunday.length} trips.`,
   );
 }
 

@@ -5,7 +5,7 @@ import { MinimalHud } from "@/components/MinimalHud";
 import { TransitMap3D } from "@/components/TransitMap3D";
 import { VehicleInspectorCard } from "@/components/VehicleInspectorCard";
 import type { ThemeMode } from "@/lib/map-styles";
-import type { ActiveVehicle } from "@/lib/types";
+import type { ActiveVehicle, BusServiceSummary } from "@/lib/types";
 
 const THEME_STORAGE_KEY = "sg-transit-3d-theme";
 const themeListeners = new Set<() => void>();
@@ -42,6 +42,9 @@ export function TransitShell() {
   const [showRail, setShowRail] = useState(true);
   const [showBuses, setShowBuses] = useState(true);
   const [offlineBasemap, setOfflineBasemap] = useState(false);
+
+  const [busServices, setBusServices] = useState<BusServiceSummary[]>([]);
+  const [serviceFilter, setServiceFilter] = useState<string | null>(null);
 
   const [selectedVehicle, setSelectedVehicle] = useState<ActiveVehicle | null>(
     null,
@@ -101,14 +104,35 @@ export function TransitShell() {
     });
   }, [selectedVehicle]);
 
-  const handleSelectVehicle = useCallback((vehicle: ActiveVehicle | null) => {
-    setSelectedVehicle(vehicle);
-    if (!vehicle) {
-      setFollowVehicleId(null);
-    } else if (followVehicleId && followVehicleId !== vehicle.id) {
-      setFollowVehicleId(vehicle.id);
-    }
-  }, [followVehicleId]);
+  const handleSelectServiceFilter = useCallback(
+    (nextService: string | null) => {
+      const normalized = nextService?.trim() || null;
+      setServiceFilter(normalized);
+      if (normalized) {
+        setShowBuses(true);
+        if (
+          selectedVehicle?.mode === "bus" &&
+          selectedVehicle.serviceNo.toUpperCase() !== normalized.toUpperCase()
+        ) {
+          setSelectedVehicle(null);
+          setFollowVehicleId(null);
+        }
+      }
+    },
+    [selectedVehicle],
+  );
+
+  const handleSelectVehicle = useCallback(
+    (vehicle: ActiveVehicle | null) => {
+      setSelectedVehicle(vehicle);
+      if (!vehicle) {
+        setFollowVehicleId(null);
+      } else if (followVehicleId && followVehicleId !== vehicle.id) {
+        setFollowVehicleId(vehicle.id);
+      }
+    },
+    [followVehicleId],
+  );
 
   const handleToggleFollow = useCallback(() => {
     if (!selectedVehicle) return;
@@ -143,10 +167,12 @@ export function TransitShell() {
         is3D={is3D}
         showRail={showRail}
         showBuses={showBuses}
+        serviceFilter={serviceFilter}
         selectedVehicleId={selectedVehicle?.id ?? null}
         followVehicleId={followVehicleId}
         offlineBasemap={offlineBasemap}
         onOfflineBasemap={() => setOfflineBasemap(true)}
+        onServicesLoaded={setBusServices}
         onSelectVehicle={handleSelectVehicle}
         onStopFollow={() => setFollowVehicleId(null)}
         onTelemetryUpdate={handleTelemetryUpdate}
@@ -161,6 +187,9 @@ export function TransitShell() {
         busCount={stats.busCount}
         busSource={stats.busSource}
         offlineBasemap={offlineBasemap}
+        busServices={busServices}
+        serviceFilter={serviceFilter}
+        onSelectServiceFilter={handleSelectServiceFilter}
         onToggleRail={handleToggleRail}
         onToggleBuses={handleToggleBuses}
         onToggle3D={() => setIs3D((prev) => !prev)}

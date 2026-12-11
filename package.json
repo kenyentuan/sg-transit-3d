@@ -15,7 +15,8 @@
     "test": "vitest run",
     "sync:rail": "tsx scripts/sync-rail-network.ts",
     "sync:gtfs": "tsx scripts/sync-gtfs-train.ts",
-    "sync:bus-corridors": "tsx scripts/sync-bus-corridors.ts",
+    "sync:bus-routes": "tsx scripts/sync-bus-routes.ts",
+    "sync:bus-corridors": "tsx scripts/sync-bus-routes.ts",
     "postinstall": "node scripts/copy-maplibre-worker.mjs"
   },
   "dependencies": {

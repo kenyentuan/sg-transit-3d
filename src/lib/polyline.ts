@@ -242,6 +242,160 @@ export function projectPointOntoPolyline(
 }
 
 /**
+ * Projects a GPS coordinate onto segments intersecting [minDistMeters, maxDistMeters],
+ * preventing loop return-leg sightings from snapping onto the opposite outbound road.
+ */
+export function projectPointOntoPolylineRange(
+  lng: number,
+  lat: number,
+  coords: PolylineCoord[],
+  cumDist: number[],
+  minDistMeters: number,
+  maxDistMeters: number,
+): ProjectedPolylinePoint {
+  if (coords.length <= 1 || cumDist.length <= 1) {
+    return projectPointOntoPolyline(lng, lat, coords, cumDist);
+  }
+
+  const totalLength = cumDist[cumDist.length - 1] ?? 0;
+  const clampedMin = Math.max(0, Math.min(totalLength, minDistMeters));
+  const clampedMax = Math.max(clampedMin, Math.min(totalLength, maxDistMeters));
+
+  let bestError = Infinity;
+  let bestDistance = clampedMin;
+  let bestLng = coords[0][0];
+  let bestLat = coords[0][1];
+  let bestZ = getCoordZ(coords[0]);
+  let bestHeading = 0;
+  let bestSegment = 0;
+  let matchedAny = false;
+
+  const px = lng * METERS_PER_DEG_LNG;
+  const py = lat * METERS_PER_DEG_LAT;
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const segStartDist = cumDist[i];
+    const segEndDist = cumDist[i + 1];
+    if (segEndDist < clampedMin || segStartDist > clampedMax) {
+      continue;
+    }
+
+    matchedAny = true;
+    const a = coords[i];
+    const b = coords[i + 1];
+    const ax = a[0] * METERS_PER_DEG_LNG;
+    const ay = a[1] * METERS_PER_DEG_LAT;
+    const bx = b[0] * METERS_PER_DEG_LNG;
+    const by = b[1] * METERS_PER_DEG_LAT;
+
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abLenSq = abx * abx + aby * aby;
+    const segLen = segEndDist - segStartDist;
+
+    let tMin = 0;
+    let tMax = 1;
+    if (segLen > 1e-6) {
+      tMin = Math.max(0, Math.min(1, (clampedMin - segStartDist) / segLen));
+      tMax = Math.max(tMin, Math.min(1, (clampedMax - segStartDist) / segLen));
+    }
+
+    let t = tMin;
+    if (abLenSq > 1e-6) {
+      t = ((px - ax) * abx + (py - ay) * aby) / abLenSq;
+      t = Math.max(tMin, Math.min(tMax, t));
+    }
+
+    const snappedLng = a[0] + (b[0] - a[0]) * t;
+    const snappedLat = a[1] + (b[1] - a[1]) * t;
+    const err = haversineMeters(lng, lat, snappedLng, snappedLat);
+
+    if (err < bestError) {
+      bestError = err;
+      bestDistance = segStartDist + segLen * t;
+      bestLng = snappedLng;
+      bestLat = snappedLat;
+      const za = getCoordZ(a);
+      const zb = getCoordZ(b);
+      bestZ = za + (zb - za) * t;
+      bestHeading =
+        abLenSq > 1e-6 ? bearingDegrees(a[0], a[1], b[0], b[1]) : bestHeading;
+      bestSegment = i;
+    }
+  }
+
+  if (!matchedAny) {
+    const fallback = samplePointAtDistance(coords, cumDist, clampedMin);
+    return {
+      distanceMeters: clampedMin,
+      perpendicularErrorMeters: haversineMeters(lng, lat, fallback.lng, fallback.lat),
+      snappedLng: fallback.lng,
+      snappedLat: fallback.lat,
+      snappedZ: fallback.z,
+      headingDeg: fallback.headingDeg,
+      segmentIndex: fallback.segmentIndex,
+    };
+  }
+
+  return {
+    distanceMeters: bestDistance,
+    perpendicularErrorMeters: bestError,
+    snappedLng: bestLng,
+    snappedLat: bestLat,
+    snappedZ: bestZ,
+    headingDeg: bestHeading,
+    segmentIndex: bestSegment,
+  };
+}
+
+/**
+ * Signed shortest angular difference from `fromDeg` to `toDeg` in (-180, 180].
+ */
+export function normalizeAngleDeltaDeg(fromDeg: number, toDeg: number): number {
+  let delta = (((toDeg - fromDeg) % 360) + 540) % 360 - 180;
+  if (delta <= -180) delta += 360;
+  return delta;
+}
+
+/**
+ * Shortest-arc circular linear interpolation between two compass bearings.
+ */
+export function lerpAngleDeg(
+  fromDeg: number,
+  toDeg: number,
+  alpha: number,
+): number {
+  const clampedAlpha = Math.max(0, Math.min(1, alpha));
+  const delta = normalizeAngleDeltaDeg(fromDeg, toDeg);
+  return (((fromDeg + delta * clampedAlpha) % 360) + 360) % 360;
+}
+
+/**
+ * Computes a look-ahead chord bearing centered on `distanceMeters` so vehicles
+ * anticipate street turns smoothly rather than snapping at sharp polyline vertices.
+ */
+export function sampleSmoothedHeading(
+  coords: PolylineCoord[],
+  cumDist: number[],
+  distanceMeters: number,
+  lookAheadMeters = 12,
+): number {
+  const totalLength = cumDist[cumDist.length - 1] ?? 0;
+  if (coords.length < 2 || totalLength <= 0.5) {
+    return 0;
+  }
+  const safeLookAhead = Math.max(0, lookAheadMeters);
+  const dBehind = Math.max(0, distanceMeters - safeLookAhead);
+  const dAhead = Math.min(totalLength, distanceMeters + safeLookAhead);
+  const pBehind = samplePointAtDistance(coords, cumDist, dBehind);
+  const pAhead = samplePointAtDistance(coords, cumDist, dAhead);
+  if (haversineMeters(pBehind.lng, pBehind.lat, pAhead.lng, pAhead.lat) > 0.5) {
+    return bearingDegrees(pBehind.lng, pBehind.lat, pAhead.lng, pAhead.lat);
+  }
+  return samplePointAtDistance(coords, cumDist, distanceMeters).headingDeg;
+}
+
+/**
  * Samples positions for every carriage of a multi-car train along the track curve.
  * Car 0 is the lead car at `leadDistanceMeters`; trailing cars follow behind
  * (or ahead when `reverseDirection` is true, where trailing cars sit at larger route distance).

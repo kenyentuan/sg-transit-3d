@@ -88,7 +88,6 @@ function extractBusObservation(
   return {
     id: `lta:${serviceNo}:${originCode}:${destinationCode}:${roundedCoordKey}:${slotIndex}`,
     serviceNo,
-    direction: visitNumber === "2" ? 2 : 1,
     operator,
     originCode,
     destinationCode,

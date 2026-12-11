@@ -145,8 +145,13 @@ export function VehicleInspectorCard({
         </div>
 
         <div className="rounded-xl border border-slate-200/70 px-2.5 py-2 dark:border-slate-800/80">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-            Speed
+          <div className="flex items-center justify-between gap-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+            <span>Speed</span>
+            {!isTrain && vehicle.atStop && (
+              <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
+                At Stop
+              </span>
+            )}
           </div>
           <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {vehicle.speedKmh}{" "}

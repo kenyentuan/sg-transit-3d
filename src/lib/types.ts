@@ -88,12 +88,20 @@ export type BusLoad = "SEA" | "SDA" | "LSD" | "";
 export type BusType = "SD" | "DD" | "BD" | "";
 export type BusFeature = "WAB" | "";
 
+export type BusServiceCategory =
+  | "TRUNK"
+  | "FEEDER"
+  | "EXPRESS"
+  | "CITYDIRECT"
+  | "OTHER";
+
 export interface BusCorridorStop {
   code: string;
   name: string;
   lng: number;
   lat: number;
   distanceMeters: number;
+  visitNumber?: 1 | 2;
 }
 
 export interface BusCorridorRoute {
@@ -101,6 +109,8 @@ export interface BusCorridorRoute {
   serviceNo: string;
   direction: 1 | 2;
   operator: string;
+  category?: BusServiceCategory;
+  isLoop?: boolean;
   originName: string;
   destinationName: string;
   color: string;
@@ -124,10 +134,53 @@ export interface BusCorridorsData {
   probeStops: BusCorridorProbeStop[];
 }
 
+export interface BusServiceSummary {
+  serviceNo: string;
+  operator: string;
+  category: BusServiceCategory;
+  isLoop: boolean;
+  name: string;
+  shard: number;
+  routeIds: string[];
+}
+
+export interface CompactBusRoute {
+  id: string;
+  n: string;
+  d: 1 | 2;
+  op: string;
+  cat: BusServiceCategory;
+  loop: boolean;
+  o: string;
+  dst: string;
+  c: number[];
+  s: string[];
+  sd: number[];
+  sv?: number[];
+}
+
+export interface BusRouteShard {
+  shard: number;
+  routes: CompactBusRoute[];
+}
+
+export interface BusRouteManifest {
+  version: 2;
+  generatedAt: string;
+  source: string;
+  shardCount: number;
+  serviceCount: number;
+  routeCount: number;
+  stopCount: number;
+  stops: Record<string, [number, number, string]>;
+  serviceIndex: BusServiceSummary[];
+  probeStops: BusCorridorProbeStop[];
+}
+
 export interface LiveBusObservation {
   id: string;
   serviceNo: string;
-  direction: 1 | 2;
+  direction?: 1 | 2;
   operator: string;
   originCode: string;
   destinationCode: string;
@@ -199,6 +252,7 @@ export interface ActiveBus {
   position: [number, number, number];
   headingDeg: number;
   speedKmh: number;
+  atStop?: boolean;
   busType: BusType;
   load: BusLoad;
   feature: BusFeature;

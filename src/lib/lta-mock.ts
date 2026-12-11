@@ -1,5 +1,6 @@
 import { samplePointAtDistance } from "./polyline";
 import type {
+  BusCorridorRoute,
   BusCorridorsData,
   BusLoad,
   BusType,
@@ -19,38 +20,93 @@ function deterministicHash(input: string): number {
   return h >>> 0;
 }
 
+function getSlotCountForRoute(
+  route: BusCorridorRoute,
+  mode: "filtered" | "overview" | "zoomed",
+): number {
+  const totalDist = route.cumDist[route.cumDist.length - 1] ?? 0;
+  if (mode === "filtered") {
+    return totalDist > 20_000 ? 5 : totalDist > 11_000 ? 4 : 3;
+  }
+  if (mode === "zoomed") {
+    if (route.category === "FEEDER") return 3;
+    return totalDist > 20_000 ? 4 : totalDist > 10_000 ? 3 : 2;
+  }
+  // Overview tier
+  if (route.category === "FEEDER" || route.category === "OTHER") return 1;
+  return totalDist > 20_000 ? 3 : totalDist > 10_000 ? 2 : 1;
+}
+
 export function generateMockBusSnapshot(
   corridors: BusCorridorsData,
   options: {
     nowMs?: number;
     bbox?: [number, number, number, number] | null;
     serviceFilter?: Set<string>;
+    zoom?: number | null;
+    maxBuses?: number;
     warning?: string;
   } = {},
 ): LiveBusSnapshot {
   const nowMs = options.nowMs ?? Date.now();
   const bbox = options.bbox ?? null;
-  const buses: LiveBusObservation[] = [];
+  const serviceFilterUpper = options.serviceFilter
+    ? new Set([...options.serviceFilter].map((s) => s.trim().toUpperCase()))
+    : null;
+  const hasFilter = Boolean(serviceFilterUpper && serviceFilterUpper.size > 0);
+  const zoom = options.zoom ?? 11.7;
+  const mode: "filtered" | "overview" | "zoomed" = hasFilter
+    ? "filtered"
+    : zoom >= 13
+      ? "zoomed"
+      : "overview";
+  const cap =
+    options.maxBuses ?? (mode === "overview" ? 650 : mode === "zoomed" ? 900 : 650);
 
+  // Filter eligible routes cleanly
+  const candidateRoutes: BusCorridorRoute[] = [];
   for (const route of corridors.routes) {
-    if (
-      options.serviceFilter &&
-      options.serviceFilter.size > 0 &&
-      !options.serviceFilter.has(route.serviceNo)
-    ) {
-      continue;
+    if (hasFilter && serviceFilterUpper) {
+      if (!serviceFilterUpper.has(route.serviceNo.toUpperCase())) {
+        continue;
+      }
     }
-
     const totalDist = route.cumDist[route.cumDist.length - 1] ?? 0;
     if (totalDist < 500 || route.stops.length < 2) continue;
+    candidateRoutes.push(route);
+  }
 
-    // 4-6 buses staggered cleanly along every directional corridor
-    const busCount = totalDist > 20_000 ? 6 : totalDist > 11_000 ? 5 : 4;
-    const speedMps = 7.4 + (deterministicHash(route.id) % 24) * 0.1; // 26-35 km/h
+  // Order routes by priority: Tier 1 (TRUNK + EXPRESS) before Tier 2 (FEEDER + CITYDIRECT + OTHER) when zoomed out
+  const orderedRoutes =
+    mode === "overview"
+      ? [
+          ...candidateRoutes.filter(
+            (r) => !r.category || r.category === "TRUNK" || r.category === "EXPRESS",
+          ),
+          ...candidateRoutes.filter(
+            (r) =>
+              r.category &&
+              r.category !== "TRUNK" &&
+              r.category !== "EXPRESS",
+          ),
+        ]
+      : candidateRoutes;
 
-    for (let i = 0; i < busCount; i++) {
-      const seed = deterministicHash(`${route.id}:${i}`);
-      const phaseOffset = (totalDist / busCount) * i + (seed % 400);
+  // Allocate buses round-robin by slot index so island-wide / viewport coverage stays even
+  const maxSlots = mode === "filtered" ? 5 : mode === "zoomed" ? 4 : 3;
+  const buses: LiveBusObservation[] = [];
+
+  for (let slot = 0; slot < maxSlots && buses.length < cap; slot++) {
+    for (const route of orderedRoutes) {
+      if (buses.length >= cap) break;
+
+      const routeSlots = getSlotCountForRoute(route, mode);
+      if (slot >= routeSlots) continue;
+
+      const totalDist = route.cumDist[route.cumDist.length - 1] ?? 0;
+      const speedMps = 7.4 + (deterministicHash(route.id) % 24) * 0.1; // 26-35 km/h
+      const seed = deterministicHash(`${route.id}:${slot}`);
+      const phaseOffset = (totalDist / routeSlots) * slot + (seed % 400);
       const distanceMeters =
         (phaseOffset + (nowMs / 1000) * speedMps) % totalDist;
 
@@ -82,7 +138,7 @@ export function generateMockBusSnapshot(
       const etaMs = nowMs + Math.round((remainingMeters / speedMps) * 1000);
 
       buses.push({
-        id: `demo:${route.id}:${i}`,
+        id: `demo:${route.id}:${slot}`,
         serviceNo: route.serviceNo,
         direction: route.direction,
         operator: route.operator,
@@ -99,7 +155,7 @@ export function generateMockBusSnapshot(
         type: TYPES[seed % TYPES.length],
         feature: "WAB",
         monitored: true,
-        visitNumber: "1",
+        visitNumber: String(nextStop.visitNumber ?? 1),
         source: "demo",
         routeId: route.id,
         distanceMeters: Math.round(distanceMeters),

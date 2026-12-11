@@ -58,7 +58,18 @@ describe("lta-client", () => {
                 Monitored: 0,
                 VisitNumber: "1",
               },
-              NextBus3: null,
+              NextBus3: {
+                OriginCode: "84009",
+                DestinationCode: "52009",
+                EstimatedArrival: "2026-12-10T12:28:00+08:00",
+                Latitude: "1.3261",
+                Longitude: "103.9325",
+                Load: "LSD",
+                Feature: "WAB",
+                Type: "SD",
+                Monitored: 1,
+                VisitNumber: "2",
+              },
             },
           ],
         }),
@@ -70,13 +81,16 @@ describe("lta-client", () => {
     });
 
     const buses = await fetchStopBusArrivals("83139", undefined, mockFetch, "Bedok Int");
-    // NextBus2 has (0,0) coordinates so only NextBus with valid GPS is returned
-    expect(buses).toHaveLength(1);
+    // NextBus2 has (0,0) coordinates so only NextBus and NextBus3 with valid GPS are returned
+    expect(buses).toHaveLength(2);
     expect(buses[0].lat).toBeCloseTo(1.3248, 4);
     expect(buses[0].lng).toBeCloseTo(103.9301, 4);
     expect(buses[0].type).toBe("DD");
     expect(buses[0].load).toBe("SEA");
     expect(buses[0].probeStopName).toBe("Bedok Int");
+    expect(buses[0].direction).toBeUndefined();
+    expect(buses[1].visitNumber).toBe("2");
+    expect(buses[1].direction).toBeUndefined();
   });
 
   it("handles empty Services array cleanly without throwing", async () => {
