@@ -1,6 +1,8 @@
 {
   "name": "sg-transit-3d",
   "version": "0.1.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "kenyentuan",
   "private": true,
   "scripts": {
     "dev": "next dev",
